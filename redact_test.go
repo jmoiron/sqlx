@@ -195,6 +195,46 @@ func TestRedactString(t *testing.T) {
 			input:    `driver error: table not found: users`,
 			expected: `driver error: table not found: users`,
 		},
+		{
+			name:     "scheme-less MySQL DSN with at-sign in password",
+			input:    `appuser:p@ss@tcp(db.internal:3306)/prod invalid DSN`,
+			expected: `appuser:xxxxx@tcp(db.internal:3306)/prod invalid DSN`,
+		},
+		{
+			name:     "wrapped error with scheme-less MySQL DSN containing at-sign in password",
+			input:    `failed to connect: appuser:p@ss@tcp(db.internal:3306)/prod invalid DSN`,
+			expected: `failed to connect: appuser:xxxxx@tcp(db.internal:3306)/prod invalid DSN`,
+		},
+		{
+			name:     "scheme-less MySQL DSN with multiple at-signs in password",
+			input:    `failed to connect: appuser:p@ss@word@tcp(db.internal:3306)/prod invalid DSN`,
+			expected: `failed to connect: appuser:xxxxx@tcp(db.internal:3306)/prod invalid DSN`,
+		},
+		{
+			name:     "scheme-less MySQL unix socket DSN with at-sign in password",
+			input:    `failed to connect: myuser:p@ss@unix(/var/run/mysql.sock)/dbname`,
+			expected: `failed to connect: myuser:xxxxx@unix(/var/run/mysql.sock)/dbname`,
+		},
+		{
+			name:     "scheme-less IPv6 DSN with at-sign in password",
+			input:    `myuser:p@ss@[::1]:3306/dbname`,
+			expected: `myuser:xxxxx@[::1]:3306/dbname`,
+		},
+		{
+			name:     "unrelated email addresses are not corrupted",
+			input:    `contact admin@example.com or user.name+tag@db.internal for help`,
+			expected: `contact admin@example.com or user.name+tag@db.internal for help`,
+		},
+		{
+			name:     "scheme-less MySQL DSN with email address in same error message",
+			input:    `failed to connect: appuser:p@ss@tcp(db.internal:3306)/prod; contact admin@example.com`,
+			expected: `failed to connect: appuser:xxxxx@tcp(db.internal:3306)/prod; contact admin@example.com`,
+		},
+		{
+			name:     "URL with multiple at-signs in password",
+			input:    `dial error connecting to postgres://user:p@ss@word@localhost:5432/db connection refused`,
+			expected: `dial error connecting to postgres://user:xxxxx@localhost:5432/db connection refused`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -281,6 +321,23 @@ func TestRedactError(t *testing.T) {
 		}
 		if !strings.Contains(errMsg, "password=xxxxx") {
 			t.Errorf("expected redacted password in error, got: %s", errMsg)
+		}
+	})
+
+	t.Run("string error with scheme-less MySQL DSN containing at-sign in password", func(t *testing.T) {
+		rawErr := errors.New("failed to connect: appuser:p@ss@tcp(db.internal:3306)/prod invalid DSN")
+		redacted := RedactError(rawErr)
+		if redacted == nil {
+			t.Fatal("expected non-nil error")
+		}
+
+		errMsg := redacted.Error()
+		if strings.Contains(errMsg, "p@ss") || strings.Contains(errMsg, "@ss@") {
+			t.Errorf("error message leaked password: %s", errMsg)
+		}
+		expected := "failed to connect: appuser:xxxxx@tcp(db.internal:3306)/prod invalid DSN"
+		if errMsg != expected {
+			t.Errorf("got %q, want %q", errMsg, expected)
 		}
 	})
 }

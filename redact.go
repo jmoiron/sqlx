@@ -7,7 +7,6 @@ import (
 )
 
 var kvPasswordRegex = regexp.MustCompile(`(?i)\b(password|pwd)\s*=\s*('[^']*'|"[^"]*"|[^\s;&]*)`)
-var userPassRegex = regexp.MustCompile(`\b([a-zA-Z0-9_\.\-%]+):([^@/\\"'` + "`" + `\s]+)(@[a-zA-Z0-9_\.\-%/()]+)`)
 
 type unwrapper interface {
 	Unwrap() error
@@ -117,6 +116,44 @@ func RedactDSN(dsn string) string {
 	return RedactURL(dsn)
 }
 
+func isTokenDelimiter(r byte) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' ||
+		r == '"' || r == '\'' || r == '`' ||
+		r == '<' || r == '>'
+}
+
+func redactSchemeLessDSNToken(token string) string {
+	if strings.Contains(token, "://") {
+		return token
+	}
+
+	// Scan up to the first path/query/fragment delimiter so '@' in later segments
+	// cannot pull the userinfo boundary past the host/address.
+	hostEnd := len(token)
+	if idx := strings.IndexAny(token, "/?#"); idx != -1 {
+		hostEnd = idx
+	}
+	prefix := token[:hostEnd]
+
+	atIdx := strings.LastIndex(prefix, "@")
+	if atIdx <= 0 || atIdx+1 >= len(prefix) {
+		return token
+	}
+
+	userinfo := prefix[:atIdx]
+	if strings.ContainsAny(userinfo, "/\\?#\"'`") {
+		return token
+	}
+
+	colonIdx := strings.Index(userinfo, ":")
+	if colonIdx <= 0 {
+		return token
+	}
+
+	username := userinfo[:colonIdx]
+	return username + ":xxxxx" + token[atIdx:]
+}
+
 // RedactString redacts any credentials in URLs or DSNs found within an arbitrary string.
 func RedactString(s string) string {
 	if s == "" {
@@ -169,8 +206,25 @@ func RedactString(s string) string {
 		}
 	}
 
-	// 2. Redact MySQL-style user:pass@ patterns where user and pass do not contain slashes or quotes
-	s = userPassRegex.ReplaceAllString(s, "${1}:xxxxx${3}")
+	// 2. Redact MySQL-style user:pass@ patterns up to the last '@' before the host/addr
+	if strings.Contains(s, "@") {
+		var b strings.Builder
+		b.Grow(len(s))
+		i := 0
+		for i < len(s) {
+			if isTokenDelimiter(s[i]) {
+				b.WriteByte(s[i])
+				i++
+				continue
+			}
+			start := i
+			for i < len(s) && !isTokenDelimiter(s[i]) {
+				i++
+			}
+			b.WriteString(redactSchemeLessDSNToken(s[start:i]))
+		}
+		s = b.String()
+	}
 
 	// 3. Redact key-value passwords
 	s = kvPasswordRegex.ReplaceAllString(s, "${1}=xxxxx")

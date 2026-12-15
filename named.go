@@ -364,7 +364,8 @@ func compileNamedQuery(qs []byte, bindType int) (query string, names []string, e
 			inName = false
 			// if this is the final byte of the string and it is part of the name, then
 			// make sure to add it to the name
-			if i == last && unicode.IsOneOf(allowedBindRunes, rune(b)) {
+			lastNameByte := i == last && (unicode.IsOneOf(allowedBindRunes, rune(b)) || b == '_')
+			if lastNameByte {
 				name = append(name, b)
 			}
 			// add the string representation to the names list
@@ -391,9 +392,7 @@ func compileNamedQuery(qs []byte, bindType int) (query string, names []string, e
 				currentVar++
 			}
 			// add this byte to string unless it was not part of the name
-			if i != last {
-				rebound = append(rebound, b)
-			} else if !unicode.IsOneOf(allowedBindRunes, rune(b)) {
+			if !lastNameByte {
 				rebound = append(rebound, b)
 			}
 		} else {

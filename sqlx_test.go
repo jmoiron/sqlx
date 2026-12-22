@@ -1923,3 +1923,22 @@ func TestSelectReset(t *testing.T) {
 		}
 	})
 }
+
+func TestInPointerToSlice(t *testing.T) {
+	ids := []int{1, 2, 3}
+	query, args, err := In("SELECT * FROM t WHERE id IN (?)", &ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if query != "SELECT * FROM t WHERE id IN (?, ?, ?)" {
+		t.Fatalf("unexpected query: %s", query)
+	}
+	if len(args) != 3 || args[0] != 1 || args[1] != 2 || args[2] != 3 {
+		t.Fatalf("unexpected args: %#v", args)
+	}
+
+	var nilIDs *[]int
+	if _, _, err := In("SELECT * FROM t WHERE id IN (?)", nilIDs); err == nil {
+		t.Fatal("expected error for nil pointer to slice")
+	}
+}

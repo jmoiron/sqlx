@@ -127,6 +127,16 @@ func asSliceForIn(i interface{}) (v reflect.Value, ok bool) {
 		return reflect.Value{}, false
 	}
 
+	// Dereference pointers to slices (e.g. *[]int); a nil pointer is
+	// treated as an empty slice so In reports its usual empty-slice
+	// error instead of panicking in reflect.Value.Len.
+	for v.Kind() == reflect.Ptr {
+		if v.IsNil() {
+			return reflect.MakeSlice(t, 0, 0), true
+		}
+		v = v.Elem()
+	}
+
 	// []byte is a driver.Value type so it should not be expanded
 	if t == reflect.TypeOf([]byte{}) {
 		return reflect.Value{}, false

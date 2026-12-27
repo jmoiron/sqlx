@@ -198,7 +198,7 @@ func In(query string, args ...interface{}) (string, []interface{}, error) {
 
 	var arg, offset int
 
-	for i := strings.IndexByte(query[offset:], '?'); i != -1; i = strings.IndexByte(query[offset:], '?') {
+	for i := nextBindVar(query, offset); i != -1; i = nextBindVar(query, offset) {
 		if arg >= len(meta) {
 			// if an argument wasn't passed, lets return an error;  this is
 			// not actually how database/sql Exec/Query works, but since we are
@@ -241,6 +241,119 @@ func In(query string, args ...interface{}) (string, []interface{}, error) {
 	}
 
 	return buf.String(), newArgs, nil
+}
+
+// nextBindVar returns the offset, relative to offset, of the next ?
+// placeholder that is not inside a SQL comment, quoted string or quoted
+// identifier. It returns -1 if there is no such placeholder.
+func nextBindVar(query string, offset int) int {
+	inSingleQuote := false
+	inDoubleQuote := false
+	inBacktick := false
+	inLineComment := false
+	blockCommentDepth := 0
+
+	for i := offset; i < len(query); i++ {
+		c := query[i]
+		switch {
+		case inLineComment:
+			if c == '\n' {
+				inLineComment = false
+			}
+		case blockCommentDepth > 0:
+			if c == '/' && i+1 < len(query) && query[i+1] == '*' {
+				blockCommentDepth++
+				i++
+			} else if c == '*' && i+1 < len(query) && query[i+1] == '/' {
+				blockCommentDepth--
+				i++
+			}
+		case inSingleQuote, inDoubleQuote:
+			quote := byte('\'')
+			if inDoubleQuote {
+				quote = '"'
+			}
+			if c == '\\' && i+1 < len(query) {
+				i++
+			} else if c == quote {
+				if i+1 < len(query) && query[i+1] == quote {
+					i++
+				} else {
+					inSingleQuote = false
+					inDoubleQuote = false
+				}
+			}
+		case inBacktick:
+			if c == '`' {
+				if i+1 < len(query) && query[i+1] == '`' {
+					i++
+				} else {
+					inBacktick = false
+				}
+			}
+		default:
+			switch c {
+			case '?':
+				return i - offset
+			case '\'':
+				inSingleQuote = true
+			case '"':
+				inDoubleQuote = true
+			case '`':
+				inBacktick = true
+			case '-':
+				if i+1 < len(query) && query[i+1] == '-' {
+					inLineComment = true
+					i++
+				}
+			case '/':
+				if i+1 < len(query) && query[i+1] == '*' {
+					blockCommentDepth = 1
+					i++
+				}
+			case '$':
+				if next, ok := skipDollarQuoted(query, i); ok {
+					i = next - 1
+				}
+			}
+		}
+	}
+
+	return -1
+}
+
+// skipDollarQuoted reports whether query[start:] begins a PostgreSQL
+// dollar-quoted string ($tag$...$tag$) and returns the index just past its
+// closing delimiter. An unterminated string reaches the end of query.
+func skipDollarQuoted(query string, start int) (int, bool) {
+	j := start + 1
+	if j < len(query) && query[j] != '$' {
+		if !isDollarTagStart(query[j]) {
+			return 0, false
+		}
+		j++
+		for j < len(query) && isDollarTagChar(query[j]) {
+			j++
+		}
+	}
+	if j >= len(query) || query[j] != '$' {
+		return 0, false
+	}
+
+	delim := query[start : j+1]
+	rest := query[j+1:]
+	if end := strings.Index(rest, delim); end >= 0 {
+		return j + 1 + end + len(delim), true
+	}
+	return len(query), true
+}
+
+func isDollarTagStart(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func isDollarTagChar(c byte) bool {
+	return isDollarTagStart(c) || c >= '0' && c <= '9'
 }
 
 func appendReflectSlice(args []interface{}, v reflect.Value, vlen int) []interface{} {

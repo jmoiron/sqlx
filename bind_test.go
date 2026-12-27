@@ -77,3 +77,64 @@ func BenchmarkBindSpeed(b *testing.B) {
 
 	})
 }
+
+func TestInIgnoresPlaceholdersInCommentsAndQuotedStrings(t *testing.T) {
+	tests := []struct {
+		name      string
+		query     string
+		args      []interface{}
+		wantQuery string
+		wantArgs  int
+	}{
+		{
+			name:      "line comment",
+			query:     "SELECT * -- field names?\nFROM students WHERE id IN (?)",
+			args:      []interface{}{[]int{1, 2, 3}},
+			wantQuery: "SELECT * -- field names?\nFROM students WHERE id IN (?, ?, ?)",
+			wantArgs:  3,
+		},
+		{
+			name:      "block comment",
+			query:     "SELECT /* is? */ * FROM t WHERE /* nested /* ? */ ? */ id IN (?)",
+			args:      []interface{}{[]int{1, 2, 3}},
+			wantQuery: "SELECT /* is? */ * FROM t WHERE /* nested /* ? */ ? */ id IN (?, ?, ?)",
+			wantArgs:  3,
+		},
+		{
+			name:      "quoted strings and identifiers",
+			query:     "SELECT 'a?b''c?', \"what?col\", `what?col` FROM t WHERE id IN (?)",
+			args:      []interface{}{[]int{1, 2, 3}},
+			wantQuery: "SELECT 'a?b''c?', \"what?col\", `what?col` FROM t WHERE id IN (?, ?, ?)",
+			wantArgs:  3,
+		},
+		{
+			name:      "dollar quoted string",
+			query:     "SELECT $$what?$$, $tag$a?b$tag$ FROM t WHERE id IN (?)",
+			args:      []interface{}{[]int{1, 2, 3}},
+			wantQuery: "SELECT $$what?$$, $tag$a?b$tag$ FROM t WHERE id IN (?, ?, ?)",
+			wantArgs:  3,
+		},
+		{
+			name:      "non-slice placeholder before comment",
+			query:     "SELECT * FROM t WHERE a = ? AND -- why?\n id IN (?)",
+			args:      []interface{}{"x", []string{"y", "z"}},
+			wantQuery: "SELECT * FROM t WHERE a = ? AND -- why?\n id IN (?, ?)",
+			wantArgs:  3,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			q, a, err := In(test.query, test.args...)
+			if err != nil {
+				t.Fatalf("In returned error: %v", err)
+			}
+			if q != test.wantQuery {
+				t.Errorf("query = %q, want %q", q, test.wantQuery)
+			}
+			if len(a) != test.wantArgs {
+				t.Errorf("len(args) = %d, want %d", len(a), test.wantArgs)
+			}
+		})
+	}
+}

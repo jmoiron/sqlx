@@ -433,3 +433,53 @@ func TestFixBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestNamedNilArgument(t *testing.T) {
+	type row struct {
+		ID int `db:"id"`
+	}
+
+	cases := []struct {
+		name string
+		arg  interface{}
+	}{
+		{"untyped nil", nil},
+		{"typed nil pointer", (*row)(nil)},
+		{"typed nil map", map[string]interface{}(nil)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("Named panicked: %v", r)
+				}
+			}()
+
+			query, args, err := Named("SELECT id FROM t WHERE id = :id", tc.arg)
+			if err == nil {
+				t.Fatalf("expected an error, got query %q with args %#v", query, args)
+			}
+
+			if _, err := bindAnyArgs([]string{"id"}, tc.arg, mapper()); err == nil {
+				t.Fatalf("expected bindAnyArgs to return an error")
+			}
+		})
+	}
+
+	t.Run("nil map with no placeholders", func(t *testing.T) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("Named panicked: %v", r)
+			}
+		}()
+
+		query, args, err := Named("SELECT 1", map[string]interface{}(nil))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if query != "SELECT 1" || len(args) != 0 {
+			t.Fatalf("got query %q with args %#v", query, args)
+		}
+	})
+}

@@ -30,6 +30,22 @@ func TestCompileQuery(t *testing.T) {
 			V: []string{"name1", "name2"},
 		},
 		{
+			Q: `SELECT :first_, :last_`,
+			R: `SELECT ?, ?`,
+			D: `SELECT $1, $2`,
+			T: `SELECT @p1, @p2`,
+			N: `SELECT :first_, :last_`,
+			V: []string{"first_", "last_"},
+		},
+		{
+			Q: `SELECT :last_;`,
+			R: `SELECT ?;`,
+			D: `SELECT $1;`,
+			T: `SELECT @p1;`,
+			N: `SELECT :last_;`,
+			V: []string{"last_"},
+		},
+		{
 			Q: `SELECT "::foo" FROM a WHERE first_name=:name1 AND last_name=:name2`,
 			R: `SELECT ":foo" FROM a WHERE first_name=? AND last_name=?`,
 			D: `SELECT ":foo" FROM a WHERE first_name=$1 AND last_name=$2`,

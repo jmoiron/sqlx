@@ -153,7 +153,7 @@ func convertMapStringInterface(v interface{}) (map[string]interface{}, bool) {
 	var m map[string]interface{}
 	mtype := reflect.TypeOf(m)
 	t := reflect.TypeOf(v)
-	if !t.ConvertibleTo(mtype) {
+	if t == nil || !t.ConvertibleTo(mtype) {
 		return nil, false
 	}
 	return reflect.ValueOf(v).Convert(mtype).Interface().(map[string]interface{}), true
@@ -176,7 +176,13 @@ func bindArgs(names []string, arg interface{}, m *reflectx.Mapper) ([]interface{
 	// grab the indirected value of arg
 	var v reflect.Value
 	for v = reflect.ValueOf(arg); v.Kind() == reflect.Ptr; {
+		if v.IsNil() {
+			return nil, errors.New("sqlx: cannot bind nil pointer argument")
+		}
 		v = v.Elem()
+	}
+	if !v.IsValid() {
+		return nil, errors.New("sqlx: cannot bind nil argument")
 	}
 
 	err := m.TraversalsByNameFunc(v.Type(), names, func(i int, t []int) error {
@@ -419,6 +425,9 @@ func Named(query string, arg interface{}) (string, []interface{}, error) {
 }
 
 func bindNamedMapper(bindType int, query string, arg interface{}, m *reflectx.Mapper) (string, []interface{}, error) {
+	if arg == nil {
+		return "", nil, errors.New("sqlx.bindNamedMapper: nil argument")
+	}
 	t := reflect.TypeOf(arg)
 	k := t.Kind()
 	switch {

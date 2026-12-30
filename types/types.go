@@ -57,12 +57,15 @@ func (g *GzippedText) Scan(src interface{}) error {
 // implements `Unmarshal`, which unmarshals the json within to an interface{}
 type JSONText json.RawMessage
 
+// emptyJSON is shared by every JSONText, so it must only ever be copied into
+// a destination, never assigned to one: Scan and UnmarshalJSON reuse the
+// destination's backing array and would otherwise overwrite it.
 var emptyJSON = JSONText("{}")
 
 // MarshalJSON returns the *j as the JSON encoding of j.
 func (j JSONText) MarshalJSON() ([]byte, error) {
 	if len(j) == 0 {
-		return emptyJSON, nil
+		return append([]byte(nil), emptyJSON...), nil
 	}
 	return j, nil
 }
@@ -100,7 +103,7 @@ func (j *JSONText) Scan(src interface{}) error {
 			source = t
 		}
 	case nil:
-		*j = emptyJSON
+		source = emptyJSON
 	default:
 		//lint:ignore ST1005 changing this could break consumers of this package
 		return errors.New("Incompatible type for JSONText")
@@ -112,7 +115,7 @@ func (j *JSONText) Scan(src interface{}) error {
 // Unmarshal unmarshal's the json in j to v, as in json.Unmarshal.
 func (j *JSONText) Unmarshal(v interface{}) error {
 	if len(*j) == 0 {
-		*j = emptyJSON
+		*j = append((*j)[0:0], emptyJSON...)
 	}
 	return json.Unmarshal([]byte(*j), v)
 }
@@ -133,7 +136,7 @@ type NullJSONText struct {
 // Scan implements the Scanner interface.
 func (n *NullJSONText) Scan(value interface{}) error {
 	if value == nil {
-		n.JSONText, n.Valid = emptyJSON, false
+		n.JSONText, n.Valid = append(n.JSONText[0:0], emptyJSON...), false
 		return nil
 	}
 	n.Valid = true

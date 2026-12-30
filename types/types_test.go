@@ -94,6 +94,78 @@ func TestNullJSONText(t *testing.T) {
 	}
 }
 
+// Scanning NULL, then a short value, into the same destination must not
+// change what an unrelated empty or NULL JSONText looks like.
+func TestJSONTextEmptyNotShared(t *testing.T) {
+	check := func(t *testing.T) {
+		t.Helper()
+		var n NullJSONText
+		if err := n.Scan(nil); err != nil {
+			t.Fatalf("Was not expecting an error: %v", err)
+		}
+		if string(n.JSONText) != "{}" {
+			t.Errorf("NullJSONText after NULL: expected {}, got %q", string(n.JSONText))
+		}
+		var j JSONText
+		if err := j.Scan(nil); err != nil {
+			t.Fatalf("Was not expecting an error: %v", err)
+		}
+		if string(j) != "{}" {
+			t.Errorf("JSONText after NULL: expected {}, got %q", string(j))
+		}
+		var zero JSONText
+		b, err := zero.MarshalJSON()
+		if err != nil {
+			t.Fatalf("Was not expecting an error: %v", err)
+		}
+		if string(b) != "{}" {
+			t.Errorf("zero JSONText.MarshalJSON: expected {}, got %q", string(b))
+		}
+	}
+
+	t.Run("NullJSONText.Scan", func(t *testing.T) {
+		var dest NullJSONText
+		for _, src := range []interface{}{nil, []byte("[]"), nil, []byte("1")} {
+			if err := dest.Scan(src); err != nil {
+				t.Fatalf("Was not expecting an error: %v", err)
+			}
+		}
+		check(t)
+	})
+
+	t.Run("JSONText.Scan", func(t *testing.T) {
+		var dest JSONText
+		for _, src := range []interface{}{nil, []byte("[]"), []byte{}, "1"} {
+			if err := dest.Scan(src); err != nil {
+				t.Fatalf("Was not expecting an error: %v", err)
+			}
+		}
+		check(t)
+	})
+
+	t.Run("JSONText.Unmarshal", func(t *testing.T) {
+		var dest JSONText
+		var m map[string]interface{}
+		if err := dest.Unmarshal(&m); err != nil {
+			t.Fatalf("Was not expecting an error: %v", err)
+		}
+		if err := dest.UnmarshalJSON([]byte("[]")); err != nil {
+			t.Fatalf("Was not expecting an error: %v", err)
+		}
+		check(t)
+	})
+
+	t.Run("MarshalJSON", func(t *testing.T) {
+		var zero JSONText
+		b, err := zero.MarshalJSON()
+		if err != nil {
+			t.Fatalf("Was not expecting an error: %v", err)
+		}
+		copy(b, "[]")
+		check(t)
+	})
+}
+
 func TestBitBool(t *testing.T) {
 	// Test true value
 	var b BitBool = true

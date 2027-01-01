@@ -1,0 +1,52 @@
+name: API compatibility
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  gorelease:
+    name: gorelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The pull request is checked out merged into its base branch,
+          # the first parent of that merge commit is the base to compare with.
+          fetch-depth: 2
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+      - name: Check for incompatible API changes
+        env:
+          # Add the breaking-change label to a pull request to allow them.
+          ALLOW_BREAKING: ${{ contains(github.event.pull_request.labels.*.name, 'breaking-change') }}
+        run: |
+          base="$(git rev-parse HEAD^1)"
+          report="$(go run golang.org/x/exp/cmd/gorelease@v0.0.0-20261221221335-b60be12c2001 -base="$base" 2>&1)" || true
+          echo "$report"
+
+          # gorelease cannot suggest a version against a commit and exits
+          # with an error even for compatible changes, so read the report.
+          if ! grep -q '^# summary' <<<"$report"; then
+            echo "::error::gorelease did not produce a report"
+            exit 1
+          fi
+          if grep -q '^## incompatible changes' <<<"$report"; then
+            if [ "$ALLOW_BREAKING" = "true" ]; then
+              echo "::warning::Incompatible API changes, allowed by the breaking-change label"
+            else
+              echo "::error::Incompatible API changes. If they are intended, add the breaking-change label"
+              exit 1
+            fi
+          fi

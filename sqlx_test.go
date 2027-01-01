@@ -1,13 +1,12 @@
 // The following environment variables, if set, will be used:
 //
-//	* SQLX_SQLITE_DSN
-//	* SQLX_POSTGRES_DSN
-//	* SQLX_MYSQL_DSN
+//   - SQLX_SQLITE_DSN
+//   - SQLX_POSTGRES_DSN
+//   - SQLX_MYSQL_DSN
 //
 // Set any of these variables to 'skip' to skip them.  Note that for MySQL,
 // the string '?parseTime=True' will be appended to the DSN if it's not there
 // already.
-//
 package sqlx
 
 import (
@@ -23,9 +22,10 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
-	"github.com/jmoiron/sqlx/reflectx"
 	_ "github.com/lib/pq"
 	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/jmoiron/sqlx/reflectx"
 )
 
 /* compile time checks that Db, Tx, Stmt (qStmt) implement expected interfaces */
@@ -41,7 +41,6 @@ var TestMysql = true
 var sldb *DB
 var pgdb *DB
 var mysqldb *DB
-var active = []*DB{}
 
 func init() {
 	ConnectAll()
@@ -98,16 +97,16 @@ type Schema struct {
 	drop   string
 }
 
-func (s Schema) Postgres() (string, string) {
-	return s.create, s.drop
+func (s Schema) Postgres() (string, string, string) {
+	return s.create, s.drop, `now()`
 }
 
-func (s Schema) MySQL() (string, string) {
-	return strings.Replace(s.create, `"`, "`", -1), s.drop
+func (s Schema) MySQL() (string, string, string) {
+	return strings.Replace(s.create, `"`, "`", -1), s.drop, `now()`
 }
 
-func (s Schema) Sqlite3() (string, string) {
-	return strings.Replace(s.create, `now()`, `CURRENT_TIMESTAMP`, -1), s.drop
+func (s Schema) Sqlite3() (string, string, string) {
+	return strings.Replace(s.create, `now()`, `CURRENT_TIMESTAMP`, -1), s.drop, `CURRENT_TIMESTAMP`
 }
 
 var defaultSchema = Schema{
@@ -218,32 +217,32 @@ func MultiExec(e Execer, query string) {
 	}
 }
 
-func RunWithSchema(schema Schema, t *testing.T, test func(db *DB, t *testing.T)) {
-	runner := func(db *DB, t *testing.T, create, drop string) {
+func RunWithSchema(schema Schema, t *testing.T, test func(db *DB, t *testing.T, now string)) {
+	runner := func(db *DB, t *testing.T, create, drop, now string) {
 		defer func() {
 			MultiExec(db, drop)
 		}()
 
 		MultiExec(db, create)
-		test(db, t)
+		test(db, t, now)
 	}
 
 	if TestPostgres {
-		create, drop := schema.Postgres()
+		create, drop, now := schema.Postgres()
 		t.Run("postgres", func(t *testing.T) {
-			runner(pgdb, t, create, drop)
+			runner(pgdb, t, create, drop, now)
 		})
 	}
 	if TestSqlite {
-		create, drop := schema.Sqlite3()
+		create, drop, now := schema.Sqlite3()
 		t.Run("sqlite", func(t *testing.T) {
-			runner(sldb, t, create, drop)
+			runner(sldb, t, create, drop, now)
 		})
 	}
 	if TestMysql {
-		create, drop := schema.MySQL()
+		create, drop, now := schema.MySQL()
 		t.Run("mysql", func(t *testing.T) {
-			runner(mysqldb, t, create, drop)
+			runner(mysqldb, t, create, drop, now)
 		})
 	}
 }
@@ -269,13 +268,13 @@ func loadDefaultFixture(db *DB, t *testing.T) {
 // Test a new backwards compatible feature, that missing scan destinations
 // will silently scan into sql.RawText rather than failing/panicing
 func TestMissingNames(t *testing.T) {
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		loadDefaultFixture(db, t)
 		type PersonPlus struct {
 			FirstName string `db:"first_name"`
 			LastName  string `db:"last_name"`
 			Email     string
-			//AddedAt time.Time `db:"added_at"`
+			// AddedAt time.Time `db:"added_at"`
 		}
 
 		// test Select first
@@ -389,7 +388,7 @@ func TestEmbeddedStructs(t *testing.T) {
 	type Loop2 struct{ Loop1 }
 	type Loop3 struct{ Loop2 }
 
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		loadDefaultFixture(db, t)
 		peopleAndPlaces := []PersonPlace{}
 		err := db.Select(
@@ -473,6 +472,72 @@ func TestEmbeddedStructs(t *testing.T) {
 	})
 }
 
+func TestForeignKeyNullableWithNamedStmt(t *testing.T) {
+	type Employee struct {
+		Name string `db:"name"`
+		ID   int64  `db:"id"`
+		// BossID is an id into the employee table
+		BossID sql.NullInt64 `db:"boss_id"`
+	}
+	type Boss Employee
+
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
+		loadDefaultFixture(db, t)
+
+		var (
+			boss     = new(Boss)
+			employee = new(Employee)
+		)
+
+		// Fetch the test boss from the database
+		err := db.Get(
+			boss,
+			db.Rebind(`SELECT * FROM employees WHERE id = ?`), 4444)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Fetch the test employee under the boss 4444
+		err = db.Get(
+			employee,
+			db.Rebind(`SELECT * FROM employees WHERE id = ? AND boss_id = ?`), 2, 4444)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if employee.BossID.Int64 != boss.ID {
+			t.Errorf("Employee's boss ID does not match expected value")
+		}
+
+		// Update the employee's boss_id foreign key to NULL via named statement
+		nstmt, err := db.PrepareNamed(`UPDATE employees SET boss_id=:boss_id WHERE id=:id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer nstmt.Close()
+
+		employee.BossID = sql.NullInt64{}
+		_, err = nstmt.Exec(employee)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Now fetch the updated employee from the database
+		employee = new(Employee)
+		err = db.Get(
+			employee,
+			db.Rebind(`SELECT * FROM employees WHERE id = ?`), 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// And make sure the foreign key was set to NULL
+		if employee.BossID.Valid {
+			t.Errorf("Employee's boss ID should be NULL")
+		}
+	})
+}
+
 func TestJoinQuery(t *testing.T) {
 	type Employee struct {
 		Name string
@@ -482,7 +547,7 @@ func TestJoinQuery(t *testing.T) {
 	}
 	type Boss Employee
 
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		loadDefaultFixture(db, t)
 
 		var employees []struct {
@@ -518,7 +583,7 @@ func TestJoinQueryNamedPointerStructs(t *testing.T) {
 	}
 	type Boss Employee
 
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		loadDefaultFixture(db, t)
 
 		var employees []struct {
@@ -550,7 +615,7 @@ func TestJoinQueryNamedPointerStructs(t *testing.T) {
 }
 
 func TestSelectSliceMapTime(t *testing.T) {
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		loadDefaultFixture(db, t)
 		rows, err := db.Queryx("SELECT * FROM person")
 		if err != nil {
@@ -579,7 +644,7 @@ func TestSelectSliceMapTime(t *testing.T) {
 }
 
 func TestNilReceiver(t *testing.T) {
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		loadDefaultFixture(db, t)
 		var p *Person
 		err := db.Get(p, "SELECT * FROM person LIMIT 1")
@@ -625,7 +690,7 @@ func TestNamedQuery(t *testing.T) {
 			`,
 	}
 
-	RunWithSchema(schema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(schema, t, func(db *DB, t *testing.T, now string) {
 		type Person struct {
 			FirstName sql.NullString `db:"first_name"`
 			LastName  sql.NullString `db:"last_name"`
@@ -713,7 +778,7 @@ func TestNamedQuery(t *testing.T) {
 		// these are tests for #73;  they verify that named queries work if you've
 		// changed the db mapper.  This code checks both NamedQuery "ad-hoc" style
 		// queries and NamedStmt queries, which use different code paths internally.
-		old := db.Mapper
+		old := (*db).Mapper
 
 		type JSONPerson struct {
 			FirstName sql.NullString `json:"FIRST"`
@@ -931,7 +996,7 @@ func TestNilInserts(t *testing.T) {
 		drop: "drop table tt;",
 	}
 
-	RunWithSchema(schema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(schema, t, func(db *DB, t *testing.T, now string) {
 		type TT struct {
 			ID    int
 			Value *string
@@ -976,7 +1041,7 @@ func TestScanError(t *testing.T) {
 		drop: `drop table kv;`,
 	}
 
-	RunWithSchema(schema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(schema, t, func(db *DB, t *testing.T, now string) {
 		type WrongTypes struct {
 			K int
 			V string
@@ -1000,11 +1065,22 @@ func TestScanError(t *testing.T) {
 	})
 }
 
+func TestMultiInsert(t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
+		loadDefaultFixture(db, t)
+		q := db.Rebind(`INSERT INTO employees (name, id) VALUES (?, ?), (?, ?);`)
+		db.MustExec(q,
+			"Name1", 400,
+			"name2", 500,
+		)
+	})
+}
+
 // FIXME: this function is kinda big but it slows things down to be constantly
 // loading and reloading the schema..
 
 func TestUsage(t *testing.T) {
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		loadDefaultFixture(db, t)
 		slicemembers := []SliceMember{}
 		err := db.Select(&slicemembers, "SELECT * FROM place ORDER BY telcode ASC")
@@ -1107,7 +1183,7 @@ func TestUsage(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		//fmt.Printf("%#v\n%#v\n%#v\n", placesptr[0], placesptr[1], placesptr[2])
+		// fmt.Printf("%#v\n%#v\n%#v\n", placesptr[0], placesptr[1], placesptr[2])
 
 		// if you have null fields and use SELECT *, you must use sql.Null* in your struct
 		// this test also verifies that you can use either a []Struct{} or a []*Struct{}
@@ -1523,7 +1599,7 @@ func TestEmbeddedMaps(t *testing.T) {
 		drop: `drop table message;`,
 	}
 
-	RunWithSchema(schema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(schema, t, func(db *DB, t *testing.T, now string) {
 		messages := []Message{
 			{"Hello, World", PropertyMap{"one": "1", "two": "2"}},
 			{"Thanks, Joy", PropertyMap{"pull": "request"}},
@@ -1567,7 +1643,7 @@ func TestIssue197(t *testing.T) {
 	type Var struct{ Raw json.RawMessage }
 	type Var2 struct{ Raw []byte }
 	type Var3 struct{ Raw mybyte }
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		var err error
 		var v, q Var
 		if err = db.Get(&v, `SELECT '{"a": "b"}' AS raw`); err != nil {
@@ -1667,11 +1743,11 @@ func TestIn(t *testing.T) {
 			t.Error("Expected an error, but got nil.")
 		}
 	}
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		loadDefaultFixture(db, t)
-		//tx.MustExec(tx.Rebind("INSERT INTO place (country, city, telcode) VALUES (?, ?, ?)"), "United States", "New York", "1")
-		//tx.MustExec(tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Hong Kong", "852")
-		//tx.MustExec(tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Singapore", "65")
+		// tx.MustExec(tx.Rebind("INSERT INTO place (country, city, telcode) VALUES (?, ?, ?)"), "United States", "New York", "1")
+		// tx.MustExec(tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Hong Kong", "852")
+		// tx.MustExec(tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Singapore", "65")
 		telcodes := []int{852, 65}
 		q := "SELECT * FROM place WHERE telcode IN(?) ORDER BY telcode"
 		query, args, err := In(q, telcodes)
@@ -1791,7 +1867,7 @@ func TestEmbeddedLiterals(t *testing.T) {
 		drop: `drop table x;`,
 	}
 
-	RunWithSchema(schema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(schema, t, func(db *DB, t *testing.T, now string) {
 		type t1 struct {
 			K *string
 		}
@@ -1837,6 +1913,33 @@ func BenchmarkBindStruct(b *testing.B) {
 	b.StartTimer()
 	for i := 0; i < b.N; i++ {
 		bindStruct(DOLLAR, q1, am, mapper())
+	}
+}
+
+func TestBindNamedMapper(t *testing.T) {
+	type A map[string]interface{}
+	m := reflectx.NewMapperFunc("db", NameMapper)
+	query, args, err := bindNamedMapper(DOLLAR, `select :x`, A{
+		"x": "X!",
+	}, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := fmt.Sprintf("%s %s", query, args)
+	want := `select $1 [X!]`
+	if got != want {
+		t.Errorf("\ngot:  %q\nwant: %q", got, want)
+	}
+
+	_, _, err = bindNamedMapper(DOLLAR, `select :x`, map[string]string{
+		"x": "X!",
+	}, m)
+	if err == nil {
+		t.Fatal("err is nil")
+	}
+	if !strings.Contains(err.Error(), "unsupported map type") {
+		t.Errorf("wrong error: %s", err)
 	}
 }
 
@@ -1915,4 +2018,76 @@ func BenchmarkRebindBuffer(b *testing.B) {
 		rebindBuff(DOLLAR, q1)
 		rebindBuff(DOLLAR, q2)
 	}
+}
+
+func TestIn130Regression(t *testing.T) {
+	t.Run("[]interface{}{}", func(t *testing.T) {
+		q, args, err := In("SELECT * FROM people WHERE name IN (?)", []interface{}{[]string{"gopher"}}...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q != "SELECT * FROM people WHERE name IN (?)" {
+			t.Errorf("got=%v", q)
+		}
+		t.Log(args)
+		for _, a := range args {
+			switch a := a.(type) {
+			case string:
+				t.Log("ok: string", a)
+			case *string:
+				t.Error("ng: string pointer", a, *a)
+			}
+		}
+	})
+
+	t.Run("[]string{}", func(t *testing.T) {
+		q, args, err := In("SELECT * FROM people WHERE name IN (?)", []string{"gopher"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q != "SELECT * FROM people WHERE name IN (?)" {
+			t.Errorf("got=%v", q)
+		}
+		t.Log(args)
+		for _, a := range args {
+			switch a := a.(type) {
+			case string:
+				t.Log("ok: string", a)
+			case *string:
+				t.Error("ng: string pointer", a, *a)
+			}
+		}
+	})
+}
+
+func TestSelectReset(t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
+		loadDefaultFixture(db, t)
+
+		filledDest := []string{"a", "b", "c"}
+		err := db.Select(&filledDest, "SELECT first_name FROM person ORDER BY first_name ASC;")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(filledDest) != 2 {
+			t.Errorf("Expected 2 first names, got %d.", len(filledDest))
+		}
+		expected := []string{"Jason", "John"}
+		for i, got := range filledDest {
+			if got != expected[i] {
+				t.Errorf("Expected %d result to be %s, but got %s.", i, expected[i], got)
+			}
+		}
+
+		var emptyDest []string
+		err = db.Select(&emptyDest, "SELECT first_name FROM person WHERE first_name = 'Jack';")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Verify that selecting 0 rows into a nil target didn't create a
+		// non-nil slice.
+		if emptyDest != nil {
+			t.Error("Expected emptyDest to be nil")
+		}
+	})
 }

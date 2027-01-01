@@ -1,7 +1,7 @@
 version: 2.1
 
 "-": &go-versions
-  [ "1.18.10", "1.19.13", "1.20.14", "1.21.9", "1.22.2" ]
+  [ "1.26.12", "1.27.5" ]
 
 executors:
   go_executor:
@@ -10,6 +10,22 @@ executors:
         type: string
     docker:
       - image: cimg/go:<< parameters.version >>
+    environment:
+      # Use the Go version of the image, not the toolchain line in go.mod,
+      # so the oldest supported version really gets tested.
+      GOTOOLCHAIN: local
+
+commands:
+  checkout_https:
+    description: Clone over HTTPS, the repository is public and needs no SSH key.
+    steps:
+      - run:
+          name: Checkout code
+          command: |
+            git init -q .
+            git remote add origin "https://github.com/${CIRCLE_PROJECT_USERNAME}/${CIRCLE_PROJECT_REPONAME}.git"
+            git fetch -q --depth 1 origin "${CIRCLE_SHA1}"
+            git checkout -q FETCH_HEAD
 
 jobs:
   test:
@@ -20,7 +36,7 @@ jobs:
       name: go_executor
       version: << parameters.go_version >>
     steps:
-      - checkout
+      - checkout_https
       - restore_cache:
           keys:
             - go-mod-v4-{{ checksum "go.sum" }}
@@ -46,7 +62,7 @@ jobs:
       name: go_executor
       version: << parameters.go_version >>
     steps:
-      - checkout
+      - checkout_https
       - restore_cache:
           keys:
             - go-mod-v4-{{ checksum "go.sum" }}
@@ -68,7 +84,7 @@ jobs:
       name: go_executor
       version: << parameters.go_version >>
     steps:
-      - checkout
+      - checkout_https
       - restore_cache:
           keys:
             - go-mod-v4-{{ checksum "go.sum" }}
@@ -97,7 +113,7 @@ jobs:
       name: go_executor
       version: << parameters.go_version >>
     steps:
-      - checkout
+      - checkout_https
       - restore_cache:
           keys:
             - go-mod-v4-{{ checksum "go.sum" }}

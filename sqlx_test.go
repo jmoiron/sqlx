@@ -475,7 +475,7 @@ func TestForeignKeyNullableWithNamedStmt(t *testing.T) {
 	}
 	type Boss Employee
 
-	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T) {
+	RunWithSchema(defaultSchema, t, func(db *DB, t *testing.T, now string) {
 		loadDefaultFixture(db, t)
 
 		var (
@@ -486,7 +486,7 @@ func TestForeignKeyNullableWithNamedStmt(t *testing.T) {
 		// Fetch the test boss from the database
 		err := db.Get(
 			boss,
-			`SELECT * FROM employees WHERE id = ?`, 4444)
+			db.Rebind(`SELECT * FROM employees WHERE id = ?`), 4444)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -494,7 +494,7 @@ func TestForeignKeyNullableWithNamedStmt(t *testing.T) {
 		// Fetch the test employee under the boss 4444
 		err = db.Get(
 			employee,
-			`SELECT * FROM employees WHERE id = ? AND boss_id = ?`, 2, 4444)
+			db.Rebind(`SELECT * FROM employees WHERE id = ? AND boss_id = ?`), 2, 4444)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -508,6 +508,8 @@ func TestForeignKeyNullableWithNamedStmt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer nstmt.Close()
+
 		employee.BossID = sql.NullInt64{}
 		_, err = nstmt.Exec(employee)
 		if err != nil {
@@ -518,7 +520,7 @@ func TestForeignKeyNullableWithNamedStmt(t *testing.T) {
 		employee = new(Employee)
 		err = db.Get(
 			employee,
-			`SELECT * FROM employees WHERE id = ?`, 2)
+			db.Rebind(`SELECT * FROM employees WHERE id = ?`), 2)
 		if err != nil {
 			t.Fatal(err)
 		}

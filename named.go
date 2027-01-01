@@ -12,13 +12,13 @@ package sqlx
 //  * bindArgs, bindMapArgs, bindAnyArgs - given a list of names, return an arglist
 //
 import (
-	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
 	"strconv"
+	"strings"
 	"unicode"
 
 	"github.com/jmoiron/sqlx/reflectx"
@@ -257,8 +257,9 @@ func fixBound(bound string, loop int) string {
 	}
 	closingBracketIndex := openingBracketIndex + index + 1
 
-	length := closingBracketIndex + (loop-1)*(closingBracketIndex-openingBracketIndex+1) + len(bound) - closingBracketIndex
-	buffer := bytes.NewBuffer(make([]byte, 0, length))
+	var buffer strings.Builder
+	// the original query, plus a comma and a copy of the values for each extra row
+	buffer.Grow(len(bound) + (loop-1)*(closingBracketIndex-openingBracketIndex+1))
 
 	buffer.WriteString(bound[0:closingBracketIndex])
 	for i := 0; i < loop-1; i++ {

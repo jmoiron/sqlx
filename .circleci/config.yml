@@ -1,7 +1,7 @@
 version: 2.1
 
 "-": &go-versions
-  [ "1.18.10", "1.19.13", "1.20.14", "1.21.9", "1.22.2" ]
+  [ "1.26.12", "1.27.5" ]
 
 executors:
   go_executor:
@@ -10,6 +10,10 @@ executors:
         type: string
     docker:
       - image: cimg/go:<< parameters.version >>
+    environment:
+      # Use the Go version of the image, not the toolchain line in go.mod,
+      # so the oldest supported version really gets tested.
+      GOTOOLCHAIN: local
 
 jobs:
   test:

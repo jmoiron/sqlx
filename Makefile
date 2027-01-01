@@ -5,9 +5,9 @@ SHELL = /bin/sh
 BASE_PACKAGE := github.com/jmoiron/sqlx
 
 tooling:
-	go install honnef.co/go/tools/cmd/staticcheck@v0.4.7
-	go install golang.org/x/vuln/cmd/govulncheck@v1.0.4
-	go install golang.org/x/tools/cmd/goimports@v0.20.0
+	go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+	go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+	go install golang.org/x/tools/cmd/goimports@v0.54.0
 
 has-changes:
 	git diff --exit-code --quiet HEAD --

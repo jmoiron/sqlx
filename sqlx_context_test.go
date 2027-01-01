@@ -494,7 +494,7 @@ func TestNamedQueryContext(t *testing.T) {
 
 			rows, err := e.NamedQueryContext(ctx, "SELECT * FROM person WHERE first_name=:first_name", expectedPerson)
 			if err != nil {
-				log.Fatal(err)
+				t.Fatal(err)
 			}
 
 			checkPersonRow(t, expectedPerson, rows)
@@ -534,6 +534,30 @@ func TestNamedQueryContext(t *testing.T) {
 
 		checkPersonExists(ctx, t, db, ps[0])
 		checkPersonExists(ctx, t, db, ps[1])
+
+		// Check that a transaction sees its own uncommitted rows.
+		tx, err := db.BeginTxx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+
+		txPerson := Person{
+			FirstName: sql.NullString{String: "jill", Valid: true},
+			LastName:  sql.NullString{String: "doe", Valid: true},
+			Email:     sql.NullString{String: "jill@doe.com", Valid: true},
+		}
+		_, err = tx.NamedExecContext(ctx, q1, txPerson)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		checkPersonExists(ctx, t, tx, txPerson)
+
+		err = tx.Rollback()
+		if err != nil {
+			t.Fatal(err)
+		}
 
 		// these are tests for #73;  they verify that named queries work if you've
 		// changed the db mapper.  This code checks both NamedQuery "ad-hoc" style

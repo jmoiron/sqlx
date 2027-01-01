@@ -1,15 +1,12 @@
-// +build go1.8
-
 // The following environment variables, if set, will be used:
 //
-//	* SQLX_SQLITE_DSN
-//	* SQLX_POSTGRES_DSN
-//	* SQLX_MYSQL_DSN
+//   - SQLX_SQLITE_DSN
+//   - SQLX_POSTGRES_DSN
+//   - SQLX_MYSQL_DSN
 //
 // Set any of these variables to 'skip' to skip them.  Note that for MySQL,
 // the string '?parseTime=True' will be appended to the DSN if it's not there
 // already.
-//
 package sqlx
 
 import (
@@ -23,9 +20,10 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
-	"github.com/jmoiron/sqlx/reflectx"
 	_ "github.com/lib/pq"
 	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/jmoiron/sqlx/reflectx"
 )
 
 func MultiExecContext(ctx context.Context, e ExecerContext, query string) {
@@ -42,7 +40,7 @@ func MultiExecContext(ctx context.Context, e ExecerContext, query string) {
 }
 
 func RunWithSchemaContext(ctx context.Context, schema Schema, t *testing.T, test func(ctx context.Context, db *DB, t *testing.T)) {
-	runner := func(ctx context.Context, db *DB, t *testing.T, create, drop string) {
+	runner := func(ctx context.Context, db *DB, t *testing.T, create, drop, now string) {
 		defer func() {
 			MultiExecContext(ctx, db, drop)
 		}()
@@ -52,16 +50,16 @@ func RunWithSchemaContext(ctx context.Context, schema Schema, t *testing.T, test
 	}
 
 	if TestPostgres {
-		create, drop := schema.Postgres()
-		runner(ctx, pgdb, t, create, drop)
+		create, drop, now := schema.Postgres()
+		runner(ctx, pgdb, t, create, drop, now)
 	}
 	if TestSqlite {
-		create, drop := schema.Sqlite3()
-		runner(ctx, sldb, t, create, drop)
+		create, drop, now := schema.Sqlite3()
+		runner(ctx, sldb, t, create, drop, now)
 	}
 	if TestMysql {
-		create, drop := schema.MySQL()
-		runner(ctx, mysqldb, t, create, drop)
+		create, drop, now := schema.MySQL()
+		runner(ctx, mysqldb, t, create, drop, now)
 	}
 }
 
@@ -92,7 +90,7 @@ func TestMissingNamesContextContext(t *testing.T) {
 			FirstName string `db:"first_name"`
 			LastName  string `db:"last_name"`
 			Email     string
-			//AddedAt time.Time `db:"added_at"`
+			// AddedAt time.Time `db:"added_at"`
 		}
 
 		// test Select first
@@ -485,7 +483,7 @@ func TestNamedQueryContext(t *testing.T) {
 		// these are tests for #73;  they verify that named queries work if you've
 		// changed the db mapper.  This code checks both NamedQuery "ad-hoc" style
 		// queries and NamedStmt queries, which use different code paths internally.
-		old := *db.Mapper
+		old := (*db).Mapper
 
 		type JSONPerson struct {
 			FirstName sql.NullString `json:"FIRST"`
@@ -570,7 +568,7 @@ func TestNamedQueryContext(t *testing.T) {
 
 		check(t, rows)
 
-		db.Mapper = &old
+		db.Mapper = old
 
 		// Test nested structs
 		type Place struct {
@@ -831,7 +829,7 @@ func TestUsageContext(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		//fmt.Printf("%#v\n%#v\n%#v\n", placesptr[0], placesptr[1], placesptr[2])
+		// fmt.Printf("%#v\n%#v\n%#v\n", placesptr[0], placesptr[1], placesptr[2])
 
 		// if you have null fields and use SELECT *, you must use sql.Null* in your struct
 		// this test also verifies that you can use either a []Struct{} or a []*Struct{}
@@ -984,7 +982,7 @@ func TestUsageContext(t *testing.T) {
 		person := &Person{}
 		err = db.GetContext(ctx, person, "SELECT * FROM person WHERE first_name=$1", "does-not-exist")
 		if err == nil {
-			t.Fatal("Should have got an error for Get on non-existant row.")
+			t.Fatal("Should have got an error for Get on non-existent row.")
 		}
 
 		// lets test prepared statements some more
@@ -1274,9 +1272,9 @@ func TestInContext(t *testing.T) {
 	}
 	RunWithSchemaContext(context.Background(), defaultSchema, t, func(ctx context.Context, db *DB, t *testing.T) {
 		loadDefaultFixtureContext(ctx, db, t)
-		//tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, city, telcode) VALUES (?, ?, ?)"), "United States", "New York", "1")
-		//tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Hong Kong", "852")
-		//tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Singapore", "65")
+		// tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, city, telcode) VALUES (?, ?, ?)"), "United States", "New York", "1")
+		// tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Hong Kong", "852")
+		// tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Singapore", "65")
 		telcodes := []int{852, 65}
 		q := "SELECT * FROM place WHERE telcode IN(?) ORDER BY telcode"
 		query, args, err := In(q, telcodes)
@@ -1339,6 +1337,88 @@ func TestEmbeddedLiteralsContext(t *testing.T) {
 		}
 		if *target2.K != "one" {
 			t.Errorf("Expected target2.K to be `one`, got `%v`", target2.K)
+		}
+	})
+}
+
+func TestConn(t *testing.T) {
+	var schema = Schema{
+		create: `
+			CREATE TABLE tt_conn (
+				id integer,
+				value text NULL DEFAULT NULL
+			);`,
+		drop: "drop table tt_conn;",
+	}
+
+	RunWithSchemaContext(context.Background(), schema, t, func(ctx context.Context, db *DB, t *testing.T) {
+		conn, err := db.Connx(ctx)
+		defer conn.Close() //lint:ignore SA5001 it's OK to ignore this here.
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = conn.ExecContext(ctx, conn.Rebind(`INSERT INTO tt_conn (id, value) VALUES (?, ?), (?, ?)`), 1, "a", 2, "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		type s struct {
+			ID    int    `db:"id"`
+			Value string `db:"value"`
+		}
+
+		v := []s{}
+
+		err = conn.SelectContext(ctx, &v, "SELECT * FROM tt_conn ORDER BY id ASC")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if v[0].ID != 1 {
+			t.Errorf("Expecting ID of 1, got %d", v[0].ID)
+		}
+
+		v1 := s{}
+		err = conn.GetContext(ctx, &v1, conn.Rebind("SELECT * FROM tt_conn WHERE id=?"), 1)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v1.ID != 1 {
+			t.Errorf("Expecting to get back 1, but got %v\n", v1.ID)
+		}
+
+		stmt, err := conn.PreparexContext(ctx, conn.Rebind("SELECT * FROM tt_conn WHERE id=?"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v1 = s{}
+		tx, err := conn.BeginTxx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tstmt := tx.Stmtx(stmt)
+		row := tstmt.QueryRowx(1)
+		err = row.StructScan(&v1)
+		if err != nil {
+			t.Error(err)
+		}
+		tx.Commit()
+		if v1.ID != 1 {
+			t.Errorf("Expecting to get back 1, but got %v\n", v1.ID)
+		}
+
+		rows, err := conn.QueryxContext(ctx, "SELECT * FROM tt_conn")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for rows.Next() {
+			err = rows.StructScan(&v1)
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }

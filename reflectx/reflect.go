@@ -385,9 +385,12 @@ QueueLoop:
 				Options: parseOptions(tag),
 			}
 
-			// if the path is empty this path is just the name
+			// if the path is empty this path is just the name; if the name is
+			// empty, preserve the parent path without a trailing dot
 			if tq.pp == "" {
 				fi.Path = fi.Name
+			} else if fi.Name == "" {
+				fi.Path = tq.pp
 			} else {
 				fi.Path = tq.pp + "." + fi.Name
 			}
@@ -431,7 +434,7 @@ QueueLoop:
 		// check if nothing has already been pushed with the same path
 		// sometimes you can choose to override a type using embedded struct
 		fld, ok := flds.Paths[fi.Path]
-		if !ok || fld.Embedded {
+		if !ok || (fld.Embedded && fi.Name != "") {
 			flds.Paths[fi.Path] = fi
 			if fi.Name != "" && !fi.Embedded {
 				flds.Names[fi.Path] = fi

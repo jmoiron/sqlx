@@ -214,6 +214,129 @@ func TestFlatTags(t *testing.T) {
 	}
 }
 
+func TestNestedFlatTags(t *testing.T) {
+	m := NewMapper("db")
+
+	t.Run("named struct with empty tag under prefixed field", func(t *testing.T) {
+		type Asset struct {
+			Title string `db:"title"`
+		}
+		type Post struct {
+			Author string `db:"author"`
+			Asset  Asset  `db:""`
+		}
+		type Wrapper struct {
+			Post Post `db:"post"`
+		}
+
+		w := Wrapper{Post: Post{Author: "Joe", Asset: Asset{Title: "Hello"}}}
+		tm := m.TypeMap(reflect.TypeOf(w))
+
+		if fi := tm.GetByPath("post..title"); fi != nil {
+			t.Errorf("unexpected double-dot path post..title: %+v", fi)
+		}
+		if fi := tm.GetByPath("post"); fi == nil || fi.Field.Name != "Post" {
+			t.Errorf("expected post path to map to Post, got %+v", fi)
+		}
+
+		wv := reflect.ValueOf(w)
+		if got, ok := m.FieldByName(wv, "post.author").Interface().(string); !ok || got != "Joe" {
+			t.Errorf("expected post.author = %q, got %v", "Joe", got)
+		}
+		if got, ok := m.FieldByName(wv, "post.title").Interface().(string); !ok || got != "Hello" {
+			t.Errorf("expected post.title = %q, got %v", "Hello", got)
+		}
+	})
+
+	t.Run("named struct with empty tag under embedded prefixed struct", func(t *testing.T) {
+		type Asset struct {
+			Title string `db:"title"`
+		}
+		type Post struct {
+			Author string `db:"author"`
+			Asset  Asset  `db:""`
+		}
+		type Wrapper struct {
+			Post `db:"post,required"`
+		}
+
+		w := Wrapper{Post: Post{Author: "Joe", Asset: Asset{Title: "Hello"}}}
+		tm := m.TypeMap(reflect.TypeOf(w))
+
+		fi := tm.GetByPath("post")
+		if fi == nil {
+			t.Fatal("expected post path to exist")
+		}
+		if !fi.Embedded {
+			t.Errorf("expected post path to remain embedded field Post, got %+v", fi)
+		}
+		if _, ok := fi.Options["required"]; !ok {
+			t.Errorf("expected post path to keep required option, got %+v", fi.Options)
+		}
+
+		wv := reflect.ValueOf(w)
+		if got, ok := m.FieldByName(wv, "post.title").Interface().(string); !ok || got != "Hello" {
+			t.Errorf("expected post.title = %q, got %v", "Hello", got)
+		}
+	})
+
+	t.Run("embedded struct with options-only tag under prefixed parent", func(t *testing.T) {
+		type Place struct {
+			Name string `db:"name"`
+		}
+		type Details struct {
+			Place `db:",required"`
+		}
+		type Outer struct {
+			Details `db:"details,outeropt"`
+		}
+
+		o := Outer{Details: Details{Place: Place{Name: "Toronto"}}}
+		tm := m.TypeMap(reflect.TypeOf(o))
+
+		if fi := tm.GetByPath("details..name"); fi != nil {
+			t.Errorf("unexpected double-dot path details..name: %+v", fi)
+		}
+		fi := tm.GetByPath("details")
+		if fi == nil {
+			t.Fatal("expected details path to exist")
+		}
+		if _, ok := fi.Options["outeropt"]; !ok {
+			t.Errorf("expected details path to keep outeropt option, got %+v", fi.Options)
+		}
+
+		ov := reflect.ValueOf(o)
+		if got, ok := m.FieldByName(ov, "details.name").Interface().(string); !ok || got != "Toronto" {
+			t.Errorf("expected details.name = %q, got %v", "Toronto", got)
+		}
+	})
+
+	t.Run("pointer struct and multi-level empty tags under prefixed parent", func(t *testing.T) {
+		type Leaf struct {
+			Val string `db:"val"`
+		}
+		type Mid struct {
+			Leaf *Leaf `db:""`
+		}
+		type Top struct {
+			Mid *Mid `db:""`
+		}
+		type Root struct {
+			Top *Top `db:"top"`
+		}
+
+		r := &Root{Top: &Top{Mid: &Mid{Leaf: &Leaf{Val: "deep"}}}}
+		tm := m.TypeMap(reflect.TypeOf(r))
+
+		if fi := tm.GetByPath("top...val"); fi != nil {
+			t.Errorf("unexpected malformed path top...val: %+v", fi)
+		}
+		if got, ok := m.FieldByName(reflect.ValueOf(r), "top.val").Interface().(string); !ok || got != "deep" {
+			t.Errorf("expected top.val = %q, got %v", "deep", got)
+		}
+	})
+}
+
 func TestNestedStruct(t *testing.T) {
 	m := NewMapper("db")
 

@@ -61,6 +61,10 @@ making a struct or map destination ambiguous.  Use `AS` in your queries
 to give columns distinct names, `rows.Scan` to scan them manually, or 
 `SliceScan` to get a slice of results.
 
+To scan a join into nested structs, use aliases like `AS "home.id"`, where `home`
+is the `db` tag of the nested struct.  See the
+[join example](https://pkg.go.dev/github.com/jmoiron/sqlx#example-DB.Select-Join).
+
 ## usage
 
 Below is an example which shows some common use cases for sqlx.  Check 

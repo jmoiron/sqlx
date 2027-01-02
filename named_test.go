@@ -453,6 +453,31 @@ func TestFixBounds(t *testing.T) {
 	}
 }
 
+func TestNamedNestedFlatTag(t *testing.T) {
+	type Asset struct {
+		Title string `db:"title"`
+	}
+	type Post struct {
+		Author string `db:"author"`
+		Asset  Asset  `db:""`
+	}
+	type Wrapper struct {
+		Post Post `db:"post"`
+	}
+
+	w := Wrapper{Post: Post{Author: "Joe", Asset: Asset{Title: "Hello"}}}
+	q, args, err := Named("SELECT :post.author, :post.title", w)
+	if err != nil {
+		t.Fatalf("unexpected error binding nested flat tag: %v", err)
+	}
+	if q != "SELECT ?, ?" {
+		t.Errorf("expected query %q, got %q", "SELECT ?, ?", q)
+	}
+	if len(args) != 2 || args[0] != "Joe" || args[1] != "Hello" {
+		t.Errorf("expected args [Joe Hello], got %v", args)
+	}
+}
+
 // The result is allocated once, so more rows must not mean more allocations.
 func TestFixBoundAllocs(t *testing.T) {
 	query := `INSERT INTO foo (a,b) VALUES (:a, :b) ;--`

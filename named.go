@@ -176,7 +176,13 @@ func bindArgs(names []string, arg interface{}, m *reflectx.Mapper) ([]interface{
 	// grab the indirected value of arg
 	var v reflect.Value
 	for v = reflect.ValueOf(arg); v.Kind() == reflect.Ptr; {
+		if v.IsNil() {
+			return nil, fmt.Errorf("bindArgs: nil pointer passed: %v", arg)
+		}
 		v = v.Elem()
+	}
+	if !v.IsValid() {
+		return nil, fmt.Errorf("bindArgs: nil argument")
 	}
 
 	err := m.TraversalsByNameFunc(v.Type(), names, func(i int, t []int) error {

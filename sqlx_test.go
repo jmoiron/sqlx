@@ -1796,6 +1796,17 @@ func TestIn(t *testing.T) {
 	})
 }
 
+func TestBindStructTypedNilPointer(t *testing.T) {
+	type user struct {
+		Name string `db:"name"`
+	}
+	var u *user
+	_, _, err := bindStruct(QUESTION, `INSERT INTO foo (name) VALUES (:name)`, u, mapper())
+	if err == nil {
+		t.Fatal("expected an error for a typed nil struct pointer")
+	}
+}
+
 func TestBindStruct(t *testing.T) {
 	var err error
 

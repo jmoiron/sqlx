@@ -393,6 +393,18 @@ func TestFixBounds(t *testing.T) {
 			loop:   2,
 		},
 		{
+			name:   `no column list`,
+			query:  `INSERT INTO foo VALUES (:a, :b)`,
+			expect: `INSERT INTO foo VALUES (:a, :b),(:a, :b)`,
+			loop:   2,
+		},
+		{
+			name:   `table with "values" at the end and no column list`,
+			query:  `INSERT INTO table_values VALUES (:a, :b)`,
+			expect: `INSERT INTO table_values VALUES (:a, :b),(:a, :b)`,
+			loop:   2,
+		},
+		{
 			name: `multiline indented query`,
 			query: `INSERT INTO foo (
 		a,

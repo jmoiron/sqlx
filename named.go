@@ -226,6 +226,11 @@ func bindStruct(bindType int, query string, arg interface{}, m *reflectx.Mapper)
 
 var valuesReg = regexp.MustCompile(`\)\s*(?i)VALUES\s*\(`)
 
+// valuesRegNoColumns matches a VALUES list when the INSERT has no column
+// list, e.g. `INSERT INTO foo VALUES (:a, :b)`. The word boundary keeps it
+// from matching a table name ending in "values", such as `table_values`.
+var valuesRegNoColumns = regexp.MustCompile(`(?i)\bVALUES\s*\(`)
+
 func findMatchingClosingBracketIndex(s string) int {
 	count := 0
 	for i, ch := range s {
@@ -244,6 +249,13 @@ func findMatchingClosingBracketIndex(s string) int {
 
 func fixBound(bound string, loop int) string {
 	loc := valuesReg.FindStringIndex(bound)
+	if len(loc) < 2 {
+		// No column list before VALUES, e.g. `INSERT INTO foo VALUES (...)`.
+		// Preferring valuesReg above keeps `ON DUPLICATE KEY UPDATE
+		// a=VALUES(a)` from being mistaken for the values list when a
+		// column list is present.
+		loc = valuesRegNoColumns.FindStringIndex(bound)
+	}
 	// defensive guard when "VALUES (...)" not found
 	if len(loc) < 2 {
 		return bound

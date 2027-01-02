@@ -1,0 +1,35 @@
+name: Vulncheck
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/vulncheck.yml
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  govulncheck:
+    name: govulncheck (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.26", "1.27"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+          # Always use the newest patch release, it has the latest security fixes.
+          check-latest: true
+      - name: Install tooling
+        run: make tooling
+      - name: Running vulncheck
+        run: make vuln-check

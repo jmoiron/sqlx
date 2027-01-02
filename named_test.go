@@ -3,6 +3,7 @@ package sqlx
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"testing"
 )
 
@@ -139,12 +140,12 @@ func TestNamedQueries(t *testing.T) {
 		var err error
 
 		// Check that invalid preparations fail
-		ns, err = db.PrepareNamed("SELECT * FROM person WHERE first_name=:first:name")
+		_, err = db.PrepareNamed("SELECT * FROM person WHERE first_name=:first:name")
 		if err == nil {
 			t.Error("Expected an error with invalid prepared statement.")
 		}
 
-		ns, err = db.PrepareNamed("invalid sql")
+		_, err = db.PrepareNamed("invalid sql")
 		if err == nil {
 			t.Error("Expected an error with invalid prepared statement.")
 		}
@@ -422,6 +423,24 @@ func TestFixBounds(t *testing.T) {
 	)`,
 			loop: 2,
 		},
+		{
+			name:   `one row`,
+			query:  `INSERT INTO foo (a,b) VALUES (:a, :b) ;--`,
+			expect: `INSERT INTO foo (a,b) VALUES (:a, :b) ;--`,
+			loop:   1,
+		},
+		{
+			name:   `three rows w/ trailer`,
+			query:  `INSERT INTO foo (a,b) VALUES (:a, :b) ;--`,
+			expect: `INSERT INTO foo (a,b) VALUES (:a, :b),(:a, :b),(:a, :b) ;--`,
+			loop:   3,
+		},
+		{
+			name:   `multibyte characters`,
+			query:  `INSERT INTO café (é,b) VALUES (:é, '日本') RETURNING "é"`,
+			expect: `INSERT INTO café (é,b) VALUES (:é, '日本'),(:é, '日本'),(:é, '日本') RETURNING "é"`,
+			loop:   3,
+		},
 	}
 
 	for _, tc := range table {
@@ -431,5 +450,47 @@ func TestFixBounds(t *testing.T) {
 				t.Errorf("mismatched results")
 			}
 		})
+	}
+}
+
+// The result is allocated once, so more rows must not mean more allocations.
+func TestFixBoundAllocs(t *testing.T) {
+	query := `INSERT INTO foo (a,b) VALUES (:a, :b) ;--`
+
+	// The regexp package uses a sync.Pool, which can add allocations to any
+	// single run, so take the lowest count.
+	minAllocs := func(loop int) float64 {
+		lowest := math.Inf(1)
+		for range 50 {
+			lowest = min(lowest, testing.AllocsPerRun(1, func() {
+				fixBound(query, loop)
+			}))
+		}
+		return lowest
+	}
+
+	want := minAllocs(2)
+	for _, loop := range []int{3, 10, 100, 1000} {
+		if got := minAllocs(loop); got != want {
+			t.Errorf("%d rows: got %v allocations, want %v", loop, got, want)
+		}
+	}
+}
+
+func BenchmarkFixBound10(b *testing.B) {
+	query := `INSERT INTO foo (a,b) VALUES(:a, :b)`
+	loop := 10
+	b.ReportAllocs()
+	for b.Loop() {
+		fixBound(query, loop)
+	}
+}
+
+func BenchmarkFixBound100(b *testing.B) {
+	query := `INSERT INTO foo (a,b) VALUES(:a, :b)`
+	loop := 100
+	b.ReportAllocs()
+	for b.Loop() {
+		fixBound(query, loop)
 	}
 }

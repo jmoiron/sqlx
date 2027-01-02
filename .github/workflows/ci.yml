@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Use the Go version installed by setup-go, not the toolchain line in go.mod,
+  # so the oldest supported version really gets tested.
+  GOTOOLCHAIN: local
+
+jobs:
+  test:
+    name: test (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.26", "1.27"]
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_PASSWORD: sqlx
+          POSTGRES_DB: sqlx
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sqlx"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      mysql:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: sqlx
+          MYSQL_DATABASE: sqlx
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -psqlx"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SQLX_POSTGRES_DSN: postgres://postgres:sqlx@localhost:5432/sqlx?sslmode=disable
+      SQLX_MYSQL_DSN: root:sqlx@tcp(localhost:3306)/sqlx?parseTime=true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+      - name: Check that no database is skipped
+        # The tests disable a database they cannot connect to and still pass.
+        run: |
+          go test -count=1 -v -run '^$' . | tee connect.log
+          ! grep -q Disabling connect.log
+      - name: Run tests
+        run: go test -count=1 ./...
+      - name: Run tests with race detector
+        run: make test-race
+
+  lint:
+    name: lint (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.26", "1.27"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+      - name: Install tooling
+        run: make tooling
+      - name: Linting
+        run: make lint
+      - name: Running vulncheck
+        run: make vuln-check
+
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+      - name: Install tooling
+        run: make tooling
+      - name: Running formatting
+        run: |
+          make fmt
+          make has-changes

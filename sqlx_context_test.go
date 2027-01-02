@@ -1,15 +1,12 @@
-// +build go1.8
-
 // The following environment variables, if set, will be used:
 //
-//	* SQLX_SQLITE_DSN
-//	* SQLX_POSTGRES_DSN
-//	* SQLX_MYSQL_DSN
+//   - SQLX_SQLITE_DSN
+//   - SQLX_POSTGRES_DSN
+//   - SQLX_MYSQL_DSN
 //
 // Set any of these variables to 'skip' to skip them.  Note that for MySQL,
 // the string '?parseTime=True' will be appended to the DSN if it's not there
 // already.
-//
 package sqlx
 
 import (
@@ -23,9 +20,10 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
-	"github.com/jmoiron/sqlx/reflectx"
 	_ "github.com/lib/pq"
 	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/jmoiron/sqlx/reflectx"
 )
 
 func MultiExecContext(ctx context.Context, e ExecerContext, query string) {
@@ -53,15 +51,21 @@ func RunWithSchemaContext(ctx context.Context, schema Schema, t *testing.T, test
 
 	if TestPostgres {
 		create, drop, now := schema.Postgres()
-		runner(ctx, pgdb, t, create, drop, now)
+		t.Run("postgres", func(t *testing.T) {
+			runner(ctx, pgdb, t, create, drop, now)
+		})
 	}
 	if TestSqlite {
 		create, drop, now := schema.Sqlite3()
-		runner(ctx, sldb, t, create, drop, now)
+		t.Run("sqlite", func(t *testing.T) {
+			runner(ctx, sldb, t, create, drop, now)
+		})
 	}
 	if TestMysql {
 		create, drop, now := schema.MySQL()
-		runner(ctx, mysqldb, t, create, drop, now)
+		t.Run("mysql", func(t *testing.T) {
+			runner(ctx, mysqldb, t, create, drop, now)
+		})
 	}
 }
 
@@ -92,7 +96,7 @@ func TestMissingNamesContextContext(t *testing.T) {
 			FirstName string `db:"first_name"`
 			LastName  string `db:"last_name"`
 			Email     string
-			//AddedAt time.Time `db:"added_at"`
+			// AddedAt time.Time `db:"added_at"`
 		}
 
 		// test Select first
@@ -452,6 +456,50 @@ func TestNamedQueryContext(t *testing.T) {
 			Email     sql.NullString
 		}
 
+		checkPersonRow := func(t *testing.T, expectedPerson Person, rows *Rows) {
+			t.Helper()
+
+			rowCount := 0
+			for rows.Next() {
+				rowCount++
+				var p Person
+				err := rows.StructScan(&p)
+				if err != nil {
+					t.Error(err)
+				}
+				if expectedPerson.FirstName.String != p.FirstName.String {
+					t.Errorf("Expected first name of %q, got %q", expectedPerson.FirstName.String, p.FirstName.String)
+				}
+				if expectedPerson.LastName.String != p.LastName.String {
+					t.Errorf("Expected last name of %q, got %q", expectedPerson.LastName.String, p.LastName.String)
+				}
+				if expectedPerson.Email.String != p.Email.String {
+					t.Errorf("Expected email of %q, got %q", expectedPerson.Email.String, p.Email.String)
+				}
+			}
+			if rowCount != 1 {
+				t.Errorf("Expected 1 row but got %d", rowCount)
+			}
+		}
+
+		checkPersonExists := func(
+			ctx context.Context,
+			t *testing.T,
+			e interface {
+				NamedQueryContext(ctx context.Context, query string, arg interface{}) (*Rows, error)
+			},
+			expectedPerson Person,
+		) {
+			t.Helper()
+
+			rows, err := e.NamedQueryContext(ctx, "SELECT * FROM person WHERE first_name=:first_name", expectedPerson)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			checkPersonRow(t, expectedPerson, rows)
+		}
+
 		p := Person{
 			FirstName: sql.NullString{String: "ben", Valid: true},
 			LastName:  sql.NullString{String: "doe", Valid: true},
@@ -464,28 +512,57 @@ func TestNamedQueryContext(t *testing.T) {
 			log.Fatal(err)
 		}
 
-		p2 := &Person{}
-		rows, err := db.NamedQueryContext(ctx, "SELECT * FROM person WHERE first_name=:first_name", p)
-		if err != nil {
-			log.Fatal(err)
+		checkPersonExists(ctx, t, db, p)
+
+		ps := []Person{
+			{
+				FirstName: sql.NullString{String: "jane", Valid: true},
+				LastName:  sql.NullString{String: "doe", Valid: true},
+				Email:     sql.NullString{String: "jane@doe.com", Valid: true},
+			},
+			Person{
+				FirstName: sql.NullString{String: "jim", Valid: true},
+				LastName:  sql.NullString{String: "doe", Valid: true},
+				Email:     sql.NullString{String: "jim@doe.com", Valid: true},
+			},
 		}
-		for rows.Next() {
-			err = rows.StructScan(p2)
-			if err != nil {
-				t.Error(err)
-			}
-			if p2.FirstName.String != "ben" {
-				t.Error("Expected first name of `ben`, got " + p2.FirstName.String)
-			}
-			if p2.LastName.String != "doe" {
-				t.Error("Expected first name of `doe`, got " + p2.LastName.String)
-			}
+
+		_, err = db.NamedExecContext(ctx, q1, ps)
+		if err != nil {
+			t.Fatalf("Failed to insert a slice of structs: %v", err)
+		}
+
+		checkPersonExists(ctx, t, db, ps[0])
+		checkPersonExists(ctx, t, db, ps[1])
+
+		// Check that a transaction sees its own uncommitted rows.
+		tx, err := db.BeginTxx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+
+		txPerson := Person{
+			FirstName: sql.NullString{String: "jill", Valid: true},
+			LastName:  sql.NullString{String: "doe", Valid: true},
+			Email:     sql.NullString{String: "jill@doe.com", Valid: true},
+		}
+		_, err = tx.NamedExecContext(ctx, q1, txPerson)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		checkPersonExists(ctx, t, tx, txPerson)
+
+		err = tx.Rollback()
+		if err != nil {
+			t.Fatal(err)
 		}
 
 		// these are tests for #73;  they verify that named queries work if you've
 		// changed the db mapper.  This code checks both NamedQuery "ad-hoc" style
 		// queries and NamedStmt queries, which use different code paths internally.
-		old := *db.Mapper
+		old := (*db).Mapper
 
 		type JSONPerson struct {
 			FirstName sql.NullString `json:"FIRST"`
@@ -511,66 +588,114 @@ func TestNamedQueryContext(t *testing.T) {
 			return s
 		}
 
-		q1 = `INSERT INTO jsperson ("FIRST", last_name, "EMAIL") VALUES (:FIRST, :last_name, :EMAIL)`
-		_, err = db.NamedExecContext(ctx, pdb(q1, db), jp)
+		q1 = pdb(`INSERT INTO jsperson ("FIRST", last_name, "EMAIL") VALUES (:FIRST, :last_name, :EMAIL)`, db)
+		_, err = db.NamedExecContext(ctx, q1, jp)
+		if err != nil {
+			t.Fatal(err, db.DriverName())
+		}
+
+		jps := []JSONPerson{
+			{
+				FirstName: sql.NullString{String: "jane", Valid: true},
+				LastName:  sql.NullString{String: "smith", Valid: true},
+				Email:     sql.NullString{String: "jane@smith.com", Valid: true},
+			},
+			{
+				FirstName: sql.NullString{String: "jim", Valid: true},
+				LastName:  sql.NullString{String: "smith", Valid: true},
+				Email:     sql.NullString{String: "jim@smith.com", Valid: true},
+			},
+		}
+
+		_, err = db.NamedExecContext(ctx, q1, jps)
 		if err != nil {
 			t.Fatal(err, db.DriverName())
 		}
 
 		// Checks that a person pulled out of the db matches the one we put in
-		check := func(t *testing.T, rows *Rows) {
-			jp = JSONPerson{}
+		checkJSONPersonRow := func(t *testing.T, expectedPerson JSONPerson, rows *Rows) {
+			t.Helper()
+
+			rowCount := 0
 			for rows.Next() {
+				rowCount++
+				var jp JSONPerson
 				err = rows.StructScan(&jp)
 				if err != nil {
 					t.Error(err)
 				}
-				if jp.FirstName.String != "ben" {
-					t.Errorf("Expected first name of `ben`, got `%s` (%s) ", jp.FirstName.String, db.DriverName())
+				if expectedPerson.FirstName.String != jp.FirstName.String {
+					t.Errorf("Expected first name of %q, got %q (%s) ", expectedPerson.FirstName.String, jp.FirstName.String, db.DriverName())
 				}
-				if jp.LastName.String != "smith" {
-					t.Errorf("Expected LastName of `smith`, got `%s` (%s)", jp.LastName.String, db.DriverName())
+				if expectedPerson.LastName.String != jp.LastName.String {
+					t.Errorf("Expected last name of %q, got %q (%s)", expectedPerson.LastName.String, jp.LastName.String, db.DriverName())
 				}
-				if jp.Email.String != "ben@smith.com" {
-					t.Errorf("Expected first name of `doe`, got `%s` (%s)", jp.Email.String, db.DriverName())
+				if expectedPerson.Email.String != jp.Email.String {
+					t.Errorf("Expected email of %q, got %q (%s)", expectedPerson.Email.String, jp.Email.String, db.DriverName())
 				}
+			}
+			if rowCount != 1 {
+				t.Errorf("Expected 1 row but got %d", rowCount)
 			}
 		}
 
-		ns, err := db.PrepareNamed(pdb(`
+		query := pdb(`
 			SELECT * FROM jsperson
 			WHERE
 				"FIRST"=:FIRST AND
 				last_name=:last_name AND
 				"EMAIL"=:EMAIL
-		`, db))
+		`, db)
 
+		ns, err := db.PrepareNamedContext(ctx, query)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows, err = ns.QueryxContext(ctx, jp)
+		rows, err := ns.QueryxContext(ctx, jp)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		check(t, rows)
+		checkJSONPersonRow(t, jp, rows)
+
+		rows, err = ns.QueryxContext(ctx, jps[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		checkJSONPersonRow(t, jps[0], rows)
+
+		rows, err = ns.QueryxContext(ctx, jps[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		checkJSONPersonRow(t, jps[1], rows)
 
 		// Check exactly the same thing, but with db.NamedQuery, which does not go
 		// through the PrepareNamed/NamedStmt path.
-		rows, err = db.NamedQueryContext(ctx, pdb(`
-			SELECT * FROM jsperson
-			WHERE
-				"FIRST"=:FIRST AND
-				last_name=:last_name AND
-				"EMAIL"=:EMAIL
-		`, db), jp)
+		rows, err = db.NamedQueryContext(ctx, query, jp)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		check(t, rows)
+		checkJSONPersonRow(t, jp, rows)
 
-		db.Mapper = &old
+		rows, err = db.NamedQueryContext(ctx, query, jps[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		checkJSONPersonRow(t, jps[0], rows)
+
+		rows, err = db.NamedQueryContext(ctx, query, jps[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		checkJSONPersonRow(t, jps[1], rows)
+
+		db.Mapper = old
 
 		// Test nested structs
 		type Place struct {
@@ -831,7 +956,7 @@ func TestUsageContext(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		//fmt.Printf("%#v\n%#v\n%#v\n", placesptr[0], placesptr[1], placesptr[2])
+		// fmt.Printf("%#v\n%#v\n%#v\n", placesptr[0], placesptr[1], placesptr[2])
 
 		// if you have null fields and use SELECT *, you must use sql.Null* in your struct
 		// this test also verifies that you can use either a []Struct{} or a []*Struct{}
@@ -1274,9 +1399,9 @@ func TestInContext(t *testing.T) {
 	}
 	RunWithSchemaContext(context.Background(), defaultSchema, t, func(ctx context.Context, db *DB, t *testing.T) {
 		loadDefaultFixtureContext(ctx, db, t)
-		//tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, city, telcode) VALUES (?, ?, ?)"), "United States", "New York", "1")
-		//tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Hong Kong", "852")
-		//tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Singapore", "65")
+		// tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, city, telcode) VALUES (?, ?, ?)"), "United States", "New York", "1")
+		// tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Hong Kong", "852")
+		// tx.MustExecContext(ctx, tx.Rebind("INSERT INTO place (country, telcode) VALUES (?, ?)"), "Singapore", "65")
 		telcodes := []int{852, 65}
 		q := "SELECT * FROM place WHERE telcode IN(?) ORDER BY telcode"
 		query, args, err := In(q, telcodes)
@@ -1355,7 +1480,7 @@ func TestConn(t *testing.T) {
 
 	RunWithSchemaContext(context.Background(), schema, t, func(ctx context.Context, db *DB, t *testing.T) {
 		conn, err := db.Connx(ctx)
-		defer conn.Close()
+		defer conn.Close() //lint:ignore SA5001 it's OK to ignore this here.
 		if err != nil {
 			t.Fatal(err)
 		}

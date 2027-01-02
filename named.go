@@ -353,6 +353,10 @@ func compileNamedQuery(qs []byte, bindType int) (query string, names []string, e
 			}
 			inName = true
 			name = []byte{}
+		} else if inName && len(name) == 0 && strings.IndexByte(" \t\r\n\f\v", b) >= 0 {
+			// A colon immediately followed by whitespace cannot name a bind parameter.
+			rebound = append(rebound, ':', b)
+			inName = false
 		} else if inName && i > 0 && b == '=' && len(name) == 0 {
 			rebound = append(rebound, ':', '=')
 			inName = false

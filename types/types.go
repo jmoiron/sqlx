@@ -168,6 +168,9 @@ func (b *BitBool) Scan(src interface{}) error {
 	if !ok {
 		return errors.New("bad []byte type assertion")
 	}
+	if len(v) == 0 {
+		return errors.New("bad []byte length: cannot be empty")
+	}
 	*b = v[0] == 1
 	return nil
 }

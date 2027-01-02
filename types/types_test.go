@@ -125,3 +125,13 @@ func TestBitBool(t *testing.T) {
 		t.Errorf("Was expecting the bool we sent in (false), got %v", b)
 	}
 }
+
+func TestBitBoolEmptySlice(t *testing.T) {
+	var b BitBool
+	if err := (&b).Scan([]byte{}); err == nil {
+		t.Errorf("expected error when scanning empty []byte, got nil")
+	}
+	if err := (&b).Scan([]byte(nil)); err == nil {
+		t.Errorf("expected error when scanning nil []byte, got nil")
+	}
+}

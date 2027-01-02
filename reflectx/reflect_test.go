@@ -35,6 +35,14 @@ func TestBasic(t *testing.T) {
 	}
 }
 
+func TestFieldByNameMissing(t *testing.T) {
+	m := NewMapper("db")
+	v := reflect.ValueOf(&struct{ A int }{A: 1})
+	if got := m.FieldByName(v, "missing"); got.IsValid() {
+		t.Errorf("FieldByName for an unmapped name returned %v; want zero reflect.Value", got)
+	}
+}
+
 func TestBasicEmbedded(t *testing.T) {
 	type Foo struct {
 		A int
@@ -83,7 +91,7 @@ func TestBasicEmbedded(t *testing.T) {
 		t.Errorf("Expecting %d, got %d", z.Bar.Foo.A, ival(v))
 	}
 	v = m.FieldByName(zv, "Bar.C")
-	if _, ok := v.Interface().(int); ok {
+	if v.IsValid() {
 		t.Errorf("Expecting Bar.C to not exist")
 	}
 
@@ -241,7 +249,7 @@ func TestNestedStruct(t *testing.T) {
 		t.Errorf("Expecting %s, got %s", post.Author, v.Interface().(string))
 	}
 	v = m.FieldByName(pv, "title")
-	if _, ok := v.Interface().(string); ok {
+	if v.IsValid() {
 		t.Errorf("Expecting field to not exist")
 	}
 	v = m.FieldByName(pv, "asset.title")

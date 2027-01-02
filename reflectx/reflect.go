@@ -136,7 +136,7 @@ func (m *Mapper) FieldByName(v reflect.Value, name string) reflect.Value {
 	tm := m.TypeMap(v.Type())
 	fi, ok := tm.Names[name]
 	if !ok {
-		return v
+		return reflect.Value{}
 	}
 	return FieldByIndexes(v, fi.Index)
 }
